@@ -49,6 +49,21 @@ function bootstrapCurrentId(sessions) {
   return sessions[0]?.id ?? null;
 }
 
+
+// Listings from finished search_listings calls, shaped like the cards expect.
+// The search returns the street alone, so add the city and state here.
+function listingsFromTools(toolEvents) {
+  return toolEvents
+    .filter(e => e.name === 'search_listings' && e.result && Array.isArray(e.result.listings))
+    .flatMap(e => e.result.listings)
+    .filter(l => l && l.price)
+    .map(l => ({
+      ...l,
+      address: [l.address, l.city, l.state].filter(Boolean).join(', '),
+      neighborhood: l.neighborhood || l.city,
+    }));
+}
+
 export default function HomeAgent() {
   const [sessions, setSessions] = useState(bootstrapSessions);
   const [currentSessionId, setCurrentSessionId] = useState(() => bootstrapCurrentId(sessions));
@@ -203,7 +218,15 @@ export default function HomeAgent() {
             }
           }
           ensureMessage();
-          patchLast({ toolEvents: [...toolEvents] });
+          // Show the listing cards as soon as the search returns. The model's
+          // written summary and its scores fill in when they arrive, which
+          // can take a while; until then the raw listings beat an empty screen.
+          const early = listingsFromTools(toolEvents);
+          patchLast({ toolEvents: [...toolEvents], toolListings: early });
+          if (event.name === 'search_listings' && early.length > 0) {
+            setProperties(early);
+            setActiveProperty(early[0]);
+          }
         } else if (event.type === "text") {
           streamingText += event.chunk;
           ensureMessage();
@@ -212,10 +235,7 @@ export default function HomeAgent() {
           setLoading(false);
           if (event.session_id && isAlive()) setServerSessionId(event.session_id);
 
-          const toolListings = toolEvents
-            .filter(e => e.name === 'search_listings' && e.result && Array.isArray(e.result.listings))
-            .flatMap(e => e.result.listings)
-            .filter(l => l && l.price);
+          const toolListings = listingsFromTools(toolEvents);
 
           if (!messageStarted) {
             if (isAlive()) {
