@@ -16,7 +16,19 @@ from google.genai import types
 
 load_dotenv()
 
-MODEL = "gemini-2.5-flash"
+# Override with GEMINI_MODEL. Google now limits gemini-2.5-* to accounts that
+# were already using them, so the default is a current Flash model.
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+
+
+def _temperature() -> float | None:
+    """GEMINI_TEMPERATURE wins if set. Gemini 3+ models are tuned for their
+    default temperature (low values can make them loop), so leave it unset
+    there; keep the old 0.3 for 2.x models."""
+    raw = os.getenv("GEMINI_TEMPERATURE", "").strip()
+    if raw:
+        return float(raw)
+    return 0.3 if MODEL.startswith("gemini-2") else None
 
 # ─── Tool functions ───────────────────────────────────────────────────────────
 
@@ -319,7 +331,7 @@ def _build_generation_config() -> types.GenerateContentConfig:
         system_instruction=SYSTEM,
         tools=[types.Tool(function_declarations=FUNCTION_DECLARATIONS)],
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-        temperature=0.3,
+        temperature=_temperature(),
     )
 
 
@@ -369,7 +381,9 @@ def run_agent(
             result = dispatch_tool(fc.name, args)
             tool_calls.append({"name": fc.name, "args": args, "result": result})
             function_response_parts.append(
-                types.Part.from_function_response(name=fc.name, response={"result": result})
+                types.Part.from_function_response(
+                    name=fc.name, response={"result": result}, id=fc.id
+                )
             )
 
         contents.append(types.Content(role="user", parts=function_response_parts))
@@ -388,28 +402,30 @@ def run_agent_stream(client: genai.Client, user_message: str, history: list):
     tool_calls_log: list = []
 
     while True:
-        full_text = ""
         pending_calls: list = []
+        # Keep every part exactly as the model sent it. Thinking models attach
+        # a thought_signature to the Part (not to the FunctionCall), and
+        # Gemini 3+ rejects the next request with a 400 if a replayed tool
+        # call is missing it. Rebuilding Part(function_call=fc) dropped it,
+        # which is why the turn failed right after the listing search.
+        model_parts: list = []
 
         for chunk in client.models.generate_content_stream(
             model=MODEL, contents=contents, config=config
         ):
-            if not chunk.candidates:
+            if not chunk.candidates or not chunk.candidates[0].content:
                 continue
             for part in (chunk.candidates[0].content.parts or []):
+                model_parts.append(part)
+                if getattr(part, "thought", None):
+                    continue  # thought summaries are never shown to the user
                 if getattr(part, "text", None):
-                    full_text += part.text
                     yield {"type": "text", "chunk": part.text}
                 if getattr(part, "function_call", None):
                     pending_calls.append(part.function_call)
 
-        # Reconstruct the model's turn for history continuity
-        model_parts: list = []
-        if full_text:
-            model_parts.append(types.Part(text=full_text))
-        for fc in pending_calls:
-            model_parts.append(types.Part(function_call=fc))
-        contents.append(types.Content(role="model", parts=model_parts))
+        if model_parts:
+            contents.append(types.Content(role="model", parts=model_parts))
 
         if not pending_calls:
             yield {"type": "done", "tool_calls": tool_calls_log, "history": contents}
@@ -423,7 +439,9 @@ def run_agent_stream(client: genai.Client, user_message: str, history: list):
             tool_calls_log.append({"name": fc.name, "args": args, "result": result})
             yield {"type": "tool_end", "name": fc.name, "result": result}
             function_response_parts.append(
-                types.Part.from_function_response(name=fc.name, response={"result": result})
+                types.Part.from_function_response(
+                    name=fc.name, response={"result": result}, id=fc.id
+                )
             )
         contents.append(types.Content(role="user", parts=function_response_parts))
 

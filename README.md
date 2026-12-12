@@ -4,6 +4,16 @@ A conversational real-estate research assistant. Type a search in plain English,
 watch the agent call MLS and mortgage tools live, and explore ranked listings on
 an interactive map.
 
+**Live demo:** https://homeagent-deuf.onrender.com
+(hosted on Render's free tier; if nobody has used it recently, the first load
+can take up to a minute while the server wakes up)
+
+![HomeAgent: chat on the left, live MLS results on a map](frontend/real-estate-agent/public/img/app-overview.jpg)
+
+| Live tool calls | Map pins |
+|---|---|
+| ![Tool calls rendering live in the chat](frontend/real-estate-agent/public/img/tool-calls.jpg) | ![Price pins on the Mapbox map](frontend/real-estate-agent/public/img/map-pins.jpg) |
+
 ```
 ┌─ HomeAgent ─────────────────────────────────────────────────────────┐
 │                                                                     │
@@ -42,7 +52,7 @@ an interactive map.
 |----------|--------------------------------------------------|
 | Frontend | React 19 + Vite 8, Mapbox GL JS, plain CSS       |
 | Backend  | FastAPI, Uvicorn, `google-genai` SDK             |
-| Model    | Gemini 2.5 Flash with function calling           |
+| Model    | Gemini Flash (`GEMINI_MODEL`, default `gemini-3.8-flash`) with function calling |
 | Data     | Repliers MLS API (live US listings)              |
 | Streaming| Server: `StreamingResponse` NDJSON • Client: `fetch` + `ReadableStream` |
 

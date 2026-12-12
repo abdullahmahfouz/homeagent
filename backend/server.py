@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
+from google.genai import errors as genai_errors
 from pydantic import BaseModel
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -223,6 +224,27 @@ def _validate_and_admit(req: ChatRequest) -> str:
     return session_id
 
 
+def _classify_agent_error(exc: Exception) -> tuple[str, str]:
+    """Turn an agent-loop failure into (code, user-facing copy).
+
+    The real error (status + message from Gemini) goes to the log; the browser
+    only gets a short code and a sentence a visitor can act on. Never includes
+    the exception text, which can quote the upstream request.
+    """
+    if isinstance(exc, genai_errors.APIError):
+        if exc.code == 429:
+            return "model_busy", MINUTE_LIMIT_MESSAGE
+        if exc.code in (500, 502, 503, 504):
+            return "model_unavailable", (
+                "The AI model is having trouble right now. Please try again in a minute."
+            )
+        return "model_error", (
+            "The AI model rejected this request. The search tools are fine; "
+            "please try again or rephrase."
+        )
+    return "agent_error", "Something went wrong on HomeAgent's side. Please try again."
+
+
 def _store_session(session_id: str, history: list) -> None:
     """Save history, bounding the store so it can't grow without limit."""
     if SESSIONS.pop(session_id, None) is None and len(SESSIONS) >= guards.MAX_SESSIONS:
@@ -267,8 +289,9 @@ def chat(request: Request, response: Response, req: ChatRequest):
             client, req.message, history, verbose=False
         )
     except Exception as e:
-        log.error("agent error: %s", guards.redact_secrets(str(e)))
-        raise HTTPException(status_code=500, detail="agent error")
+        code, detail = _classify_agent_error(e)
+        log.error("agent error [%s]: %s", code, guards.redact_secrets(str(e)))
+        raise HTTPException(status_code=503 if code == "model_busy" else 500, detail=detail)
 
     _store_session(session_id, updated_history)
     _record_tokens(req.message, history, text)
@@ -300,8 +323,9 @@ def chat_stream(request: Request, req: ChatRequest):
                 yield json.dumps(event) + "\n"
             _store_session(session_id, captured_history)
         except Exception as e:
-            log.error("stream error: %s", guards.redact_secrets(str(e)))
-            yield json.dumps({"type": "error", "message": "agent error"}) + "\n"
+            code, detail = _classify_agent_error(e)
+            log.error("stream error [%s]: %s", code, guards.redact_secrets(str(e)))
+            yield json.dumps({"type": "error", "code": code, "message": detail}) + "\n"
         finally:
             _record_tokens(message, history, streamed_text)
 

@@ -234,16 +234,26 @@ export default function HomeAgent() {
             setActiveProperty(finalListings[0]);
           }
         } else if (event.type === "error") {
-          throw new Error(event.message);
+          // The server sends a short, safe sentence (never the raw error).
+          const err = new Error(event.message || "Something went wrong. Please try again.");
+          err.userFacing = true;
+          err.code = event.code;
+          throw err;
         }
       }, { sessionId: serverSessionId });
     } catch (err) {
       setLoading(false);
       if (!isAlive()) return;
       // Rate-limit / budget / size errors carry their own copy from the server.
+      // Only a local dev build should talk about port 8000. In production the
+      // page and the API share one origin, so a network failure here means
+      // the server restarted or dropped the connection.
+      const unreachable = import.meta.env.DEV
+        ? "I couldn't reach the local agent. Make sure the API is running on port 8000."
+        : "I couldn't reach HomeAgent's server. It may be restarting, so please try again in a minute.";
       const fail = err?.userFacing
-        ? `${err.message}\n<<<FOLLOWUPS:["Try again later","What can HomeAgent do?"]>>>`
-        : "I couldn't reach the local agent. Make sure the API is running on port 8000.\n<<<FOLLOWUPS:[\"Try again\",\"Check connection\"]>>>";
+        ? `${err.message}\n<<<FOLLOWUPS:["Try again","What can HomeAgent do?"]>>>`
+        : `${unreachable}\n<<<FOLLOWUPS:["Try again","What can HomeAgent do?"]>>>`;
       setMessages(prev => {
         const last = prev[prev.length - 1];
         if (last && last.role === 'assistant' && last.streaming) {
