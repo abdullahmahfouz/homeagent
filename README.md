@@ -52,7 +52,7 @@ can take up to a minute while the server wakes up)
 |----------|--------------------------------------------------|
 | Frontend | React 19 + Vite 8, Mapbox GL JS, plain CSS       |
 | Backend  | FastAPI, Uvicorn, `google-genai` SDK             |
-| Model    | Gemini Flash (`GEMINI_MODEL`, default `gemini-3.8-flash`) with function calling |
+| Model    | Gemini Flash (`GEMINI_MODEL`, default `gemini-3.8-flash`) with function calling, thinking level `low` (`GEMINI_THINKING_LEVEL`) |
 | Data     | Repliers MLS API (live US listings)              |
 | Streaming| Server: `StreamingResponse` NDJSON • Client: `fetch` + `ReadableStream` |
 
