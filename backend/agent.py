@@ -7,6 +7,7 @@ Usage: python agent.py
 import json
 import os
 import sys
+import time
 from typing import Any
 
 import requests
@@ -29,6 +30,24 @@ def _temperature() -> float | None:
     if raw:
         return float(raw)
     return 0.3 if MODEL.startswith("gemini-2") else None
+
+
+def _thinking_config() -> types.ThinkingConfig | None:
+    """How long the model thinks before it answers. Gemini 3.x thinks at
+    "medium" by default, which spent most of the ~1 minute per answer on the
+    live demo. Picking search filters and writing a short summary doesn't
+    need that, so default to "low". Override with GEMINI_THINKING_LEVEL
+    (low, medium, high). 2.x models use thinking budgets instead, so leave
+    them alone."""
+    level = os.getenv("GEMINI_THINKING_LEVEL", "").strip().lower()
+    if MODEL.startswith("gemini-2"):
+        return None
+    return types.ThinkingConfig(thinking_level=(level or "low").upper())
+
+
+def _log_timing(step: str, started: float) -> None:
+    # One line per step in the server log, e.g. "[timing] model call 1: 4.2s".
+    print(f"[timing] {step}: {time.perf_counter() - started:.1f}s", flush=True)
 
 # ─── Tool functions ───────────────────────────────────────────────────────────
 
@@ -332,6 +351,7 @@ def _build_generation_config() -> types.GenerateContentConfig:
         tools=[types.Tool(function_declarations=FUNCTION_DECLARATIONS)],
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         temperature=_temperature(),
+        thinking_config=_thinking_config(),
     )
 
 
@@ -401,7 +421,10 @@ def run_agent_stream(client: genai.Client, user_message: str, history: list):
 
     tool_calls_log: list = []
 
+    model_call = 0
     while True:
+        model_call += 1
+        call_started = time.perf_counter()
         pending_calls: list = []
         # Keep every part exactly as the model sent it. Thinking models attach
         # a thought_signature to the Part (not to the FunctionCall), and
@@ -424,6 +447,7 @@ def run_agent_stream(client: genai.Client, user_message: str, history: list):
                 if getattr(part, "function_call", None):
                     pending_calls.append(part.function_call)
 
+        _log_timing(f"model call {model_call}", call_started)
         if model_parts:
             contents.append(types.Content(role="model", parts=model_parts))
 
@@ -435,7 +459,9 @@ def run_agent_stream(client: genai.Client, user_message: str, history: list):
         for fc in pending_calls:
             args = dict(fc.args or {})
             yield {"type": "tool_start", "name": fc.name, "args": args}
+            tool_started = time.perf_counter()
             result = dispatch_tool(fc.name, args)
+            _log_timing(f"tool {fc.name}", tool_started)
             tool_calls_log.append({"name": fc.name, "args": args, "result": result})
             yield {"type": "tool_end", "name": fc.name, "result": result}
             function_response_parts.append(
