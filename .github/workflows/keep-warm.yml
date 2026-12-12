@@ -1,0 +1,21 @@
+# Pings the live demo so Render's free tier doesn't put it to sleep
+# (it sleeps after 15 minutes without traffic, and waking takes about a minute).
+# /health doesn't call Gemini, so this costs no API quota.
+# Note: GitHub can delay scheduled runs, and it pauses them after 60 days
+# with no commits to the repo.
+name: keep-warm
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping /health
+        run: curl --fail --silent --show-error --max-time 120 https://homeagent-deuf.onrender.com/health
