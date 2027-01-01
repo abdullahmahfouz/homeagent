@@ -227,4 +227,5 @@ a post-filter on the `class` field (Repliers' `type` URL param expects
 
 ## License
 
-MIT.
+[MIT](LICENSE). The bundled Geist and Newsreader fonts are under the SIL Open Font
+License, and `.agents/skills/frontend-design` has its own license file.
