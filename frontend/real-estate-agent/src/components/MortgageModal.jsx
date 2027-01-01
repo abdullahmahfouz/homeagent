@@ -43,7 +43,7 @@ export function MortgageModal({ property, onClose }) {
                  onChange={e => setRate(+e.target.value)}/>
         </div>
 
-        <div className="modal-result">
+        {r && <div className="modal-result">
           <div className="result-row"><span className="rk">Down payment</span><span className="rv">${r.down.toLocaleString()}</span></div>
           <div className="result-row"><span className="rk">Loan amount</span><span className="rv">${r.principal.toLocaleString()}</span></div>
           <div className="result-row"><span className="rk">Principal & interest</span><span className="rv">${r.monthlyPI.toLocaleString()}/mo</span></div>
@@ -52,7 +52,7 @@ export function MortgageModal({ property, onClose }) {
             <span className="rk">Monthly payment</span>
             <span className="rv">${r.monthly.toLocaleString()}<span className="per"> /mo</span></span>
           </div>
-        </div>
+        </div>}
 
         <button className="modal-close" onClick={onClose}>Close</button>
       </div>

@@ -5,7 +5,9 @@ Usage: python agent.py
 """
 
 import json
+import math
 import os
+import re
 import sys
 import time
 from typing import Any
@@ -67,6 +69,21 @@ def _safe_float(v) -> float | None:
         return None
 
 
+def _parse_sqft(v) -> int | None:
+    """Repliers sends sqft as a number, a string ("1500"), a range
+    ("1500-2000") or null. Always return a positive int, or None if unknown.
+
+    A range counts as its low end, the only size it guarantees, so a card never
+    overstates a home and a minimum-size search never returns one that may be
+    too small."""
+    if isinstance(v, str):
+        leading = re.match(r"\s*(\d[\d,]*(?:\.\d+)?)", v)
+        v = float(leading.group(1).replace(",", "")) if leading else None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return int(v) if v >= 1 else None
+
+
 def _filter_by_property_type(listings: list, property_type: str | None) -> list:
     """Repliers' `class` field is the property class; filter post-hoc since the
     API itself only accepts a sale/lease `type`, not this."""
@@ -81,11 +98,13 @@ def _filter_by_property_type(listings: list, property_type: str | None) -> list:
 
 
 def _filter_by_min_sqft(listings: list, min_sqft: int) -> list:
+    """Listings of unknown size are dropped, since they can't be shown to meet
+    the minimum. Without a minimum they are kept."""
     if not min_sqft:
         return listings
     return [
         listing for listing in listings
-        if (listing.get("details", {}) or {}).get("sqft", 0) >= min_sqft
+        if (_parse_sqft((listing.get("details", {}) or {}).get("sqft")) or 0) >= min_sqft
     ]
 
 
@@ -105,7 +124,7 @@ def _shape_listing(listing: dict) -> dict:
         "price": listing.get("listPrice", 0),
         "beds": details.get("numBedrooms", 0),
         "baths": details.get("numBathrooms", 0),
-        "sqft": details.get("sqft", 0),
+        "sqft": _parse_sqft(details.get("sqft")),
         "property_type": details.get("propertyType", "") or listing.get("class", ""),
         "days_on_market": listing.get("daysOnMarket"),
         "image": f"https://cdn.repliers.io/{images[0]}?class=medium" if images else None,
@@ -175,12 +194,19 @@ def calculate_mortgage(
     annual_rate_pct: float = 7.0,
 ) -> dict:
     """US conventional mortgage with PMI when LTV > 80%."""
+    if loan_term_years <= 0:
+        return {"error": "loan_term_years must be greater than 0"}
+
     down = price * (down_payment_pct / 100)
     principal = price - down
 
     monthly_rate = (annual_rate_pct / 100) / 12
     n = loan_term_years * 12
-    monthly_pi = principal * (monthly_rate * (1 + monthly_rate) ** n) / ((1 + monthly_rate) ** n - 1)
+    if monthly_rate == 0:
+        monthly_pi = principal / n
+    else:
+        # Same as P * r(1+r)^n / ((1+r)^n - 1), but doesn't round to 0/0 at tiny rates.
+        monthly_pi = principal * monthly_rate / -math.expm1(-n * math.log1p(monthly_rate))
 
     pmi_monthly = 0
     if down_payment_pct < 20:
@@ -219,7 +245,7 @@ FUNCTION_DECLARATIONS = [
                 "city":          {"type": "string",  "description": "US city name (e.g. 'Tampa', 'Austin')"},
                 "state":         {"type": "string",  "description": "US state code (e.g. 'FL', 'TX', 'CA')"},
                 "property_type": {"type": "string",  "description": "condo, single-family, townhouse, multi-family"},
-                "min_sqft":      {"type": "integer", "description": "Minimum square footage"},
+                "min_sqft":      {"type": "integer", "description": "Minimum square footage. Listings with no recorded size are left out."},
             },
         },
     },
@@ -310,7 +336,7 @@ no trailing commas).
    <<<LISTINGS:...>>> block containing EVERY listing the tool returned (do not
    drop any). Never describe properties in prose without also emitting the
    block. The UI hides them otherwise.
-<<<LISTINGS:[{"id":"<mls>","address":"<street>, <city>, <state>","neighborhood":"<neighborhood or city>","price":<int USD>,"beds":<int>,"baths":<int>,"sqft":<int>,"walkScore":<0-100>,"transitScore":<0-100>,"commute":"<e.g. 25 min to downtown>","schools":"<named school + rating>","image":"<the exact image URL returned by search_listings, or null>","why":"<one short sentence on why this is a strong pick>","score":<0-100>}]>>>
+<<<LISTINGS:[{"id":"<mls>","address":"<street>, <city>, <state>","neighborhood":"<neighborhood or city>","price":<int USD>,"beds":<int>,"baths":<int>,"sqft":<int, or null if search_listings returned null>,"walkScore":<0-100 or null>,"transitScore":<0-100 or null>,"commute":"<e.g. 25 min to downtown, or null>","schools":"<name of a nearby public school, or null>","image":"<the exact image URL returned by search_listings, or null>","why":"<one short sentence on why this is a strong pick>","score":<0-100>}]>>>
 
 2. ALWAYS emit (even when no listings):
 <<<FOLLOWUPS:["short user-voice question 1","question 2","question 3"]>>>
@@ -321,13 +347,17 @@ no trailing commas).
 # Enriching fields the API does NOT return
 search_listings returns: id, address, city, state, zip, neighborhood, price,
 beds, baths, sqft, property_type. It does NOT return walkScore, transitScore,
-commute, schools — estimate these from your knowledge of the neighborhood:
+commute, schools — estimate these from your knowledge of the neighborhood. The
+UI labels them as AI estimates. Use null for any you have no real basis for, and
+if you mention one in prose, say it is an estimate:
 - walkScore: 90+ for Manhattan / SF Mission / Chicago Loop, 70–90 dense urban,
   40–70 inner suburbs, <40 car-dependent.
 - transitScore: similar scale, much lower outside major-transit metros.
 - commute: realistic "X min to <downtown / nearest major hub>".
-- schools: a real, well-known school in that catchment with a plausible rating
-  (e.g. "PS 199 Jessie Isidor Straus (8.7/10)"). Never write "good schools nearby".
+- schools: the name only of a real public school you know is near that address.
+  NEVER give a school rating, score or rank, here or in prose: you have no
+  source for one. If the user asks about school quality, tell them to check
+  GreatSchools or the school district.
 - score: your overall relevance score for this user's query (60–98 typical).
 - why: one specific sentence — what makes this listing a contender for THIS user.
 
