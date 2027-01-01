@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import { formatPrice } from '../lib/parse.js';
+import { MAP_INIT_FAILED } from '../lib/mapError.js';
 
-// Token is read at module load. Set VITE_MAPBOX_TOKEN in .env.local and
-// restart Vite. Without a token the component renders a placeholder.
+// Load this through MapPanel.jsx, never directly: importing it pulls in all of
+// Mapbox. MapPanel also covers the missing token, loading and failure states.
 mapboxgl.accessToken = import.meta.env.VITE_MAPBOX_TOKEN || "";
 
 // The map is half the window. A light basemap beside a dark UI is the page
@@ -18,7 +19,6 @@ export function ListingMap({ properties, activeId, onPinClick }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const markersRef = useRef(new Map()); // id -> mapboxgl.Marker
-  const [initError, setInitError] = useState(null);
 
   // The framing the marker effect last asked for, replayed once the container
   // reports a real size. See the resize effect below.
@@ -29,15 +29,20 @@ export function ListingMap({ properties, activeId, onPinClick }) {
   const onPinClickRef = useRef(onPinClick);
   useEffect(() => { onPinClickRef.current = onPinClick; }, [onPinClick]);
 
+  // Lets the marker effect style a new pin without re-framing the map each time
+  // the active listing changes.
+  const activeIdRef = useRef(activeId);
+  useEffect(() => { activeIdRef.current = activeId; }, [activeId]);
+
   // Init the map once
   useEffect(() => {
-    if (!mapboxgl.accessToken || !containerRef.current || mapRef.current) return;
+    if (!containerRef.current || mapRef.current) return;
     const media = window.matchMedia(DARK_QUERY);
+    const markers = markersRef.current;
 
     // mapboxgl throws synchronously when WebGL is unavailable (blocked by
-    // policy, disabled in the browser, software rendering off). That throw
-    // happens during commit, so without this guard it unmounts the whole app
-    // and the user gets a blank page instead of a chat they can still use.
+    // policy, disabled in the browser, software rendering off). Tag the error
+    // so MapPanel's error boundary can say why there is no map.
     let map;
     try {
       map = new mapboxgl.Map({
@@ -49,8 +54,7 @@ export function ListingMap({ properties, activeId, onPinClick }) {
         cooperativeGestures: false,
       });
     } catch (err) {
-      setInitError(err);
-      return;
+      throw Object.assign(new Error('map init failed', { cause: err }), { code: MAP_INIT_FAILED });
     }
     mapRef.current = map;
 
@@ -63,7 +67,7 @@ export function ListingMap({ properties, activeId, onPinClick }) {
       media.removeEventListener('change', onSchemeChange);
       map.remove();
       mapRef.current = null;
-      markersRef.current.clear();
+      markers.clear();
     };
   }, []);
 
@@ -84,7 +88,7 @@ export function ListingMap({ properties, activeId, onPinClick }) {
 
     for (const p of points) {
       const id = String(p.id);
-      const isActive = id === String(activeId);
+      const isActive = id === String(activeIdRef.current);
       let marker = markersRef.current.get(id);
       if (!marker) {
         const el = document.createElement("div");
@@ -160,22 +164,5 @@ export function ListingMap({ properties, activeId, onPinClick }) {
     }
   }, [activeId]);
 
-  if (!mapboxgl.accessToken) {
-    return (
-      <div className="map-placeholder">
-        <b>Map</b>
-        Set <code>VITE_MAPBOX_TOKEN</code> in <code>.env.local</code> and restart Vite to enable. Free token at <code>account.mapbox.com</code>.
-      </div>
-    );
-  }
-  if (initError) {
-    return (
-      <div className="map-placeholder">
-        <b>Map unavailable</b>
-        This browser could not start WebGL, so the map cannot draw. The chat and
-        the listing results work as usual.
-      </div>
-    );
-  }
   return <div className="map-wrap"><div ref={containerRef} className="map-container"/></div>;
 }

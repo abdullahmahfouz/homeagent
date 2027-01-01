@@ -11,7 +11,9 @@ async function limitError(res) {
   try {
     const body = await res.json();
     detail = body?.detail || body?.error || "";
-  } catch {}
+  } catch {
+    // Not JSON (e.g. a proxy's error page): the caller uses its generic message.
+  }
   if (!detail) return null;
   const err = new Error(detail);
   err.status = res.status;
@@ -68,5 +70,7 @@ export async function resetSession(sessionId) {
   if (!sessionId) return;
   try {
     await fetch(`${API_URL}/chat/${sessionId}`, { method: "DELETE" });
-  } catch {}
+  } catch {
+    // Best effort: the server evicts old sessions anyway.
+  }
 }

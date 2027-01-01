@@ -430,6 +430,17 @@ button { font: inherit; color: inherit; background: none; border: none; }
   border: 1px solid var(--border);
 }
 
+/* Read by screen readers only */
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ── Inline listing cards in chat ── */
 .listing-grid {
   display: flex;
@@ -535,6 +546,14 @@ button { font: inherit; color: inherit; background: none; border: none; }
   white-space: nowrap;
 }
 .listing-walk b { font-weight: 500; color: var(--accent-deep); }
+/* Follows a value the model estimated rather than read from the MLS */
+.est-tag {
+  margin-left: 5px;
+  color: var(--ink-dim);
+  font-size: 9.5px;
+  font-style: italic;
+  white-space: nowrap;
+}
 .listing-addr {
   font-size: 13px;
   color: var(--ink);
@@ -786,6 +805,7 @@ button { font: inherit; color: inherit; background: none; border: none; }
   background: var(--surface-2);
 }
 .map-main .map-placeholder b { font-size: 16px; color: var(--ink); margin-bottom: 6px; }
+.map-main .map-placeholder .ghost { margin-top: 14px; }
 .map-main .map-placeholder code {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -813,9 +833,11 @@ button { font: inherit; color: inherit; background: none; border: none; }
   cursor: pointer;
   white-space: nowrap;
   box-shadow: var(--shadow-sm), 0 0 0 2px var(--pin-halo);
-  transition: transform 0.15s, background 0.15s, box-shadow 0.15s;
   user-select: none;
 }
+/* Mapbox's stylesheet loads after this one and sets its own transition on
+   .mapboxgl-marker, so this needs the extra class to win. */
+.map-pin.mapboxgl-marker { transition: transform 0.15s, background 0.15s, box-shadow 0.15s; }
 .map-pin:hover {
   transform: translateY(-2px) scale(1.04);
   z-index: 5;
@@ -1366,7 +1388,7 @@ button { font: inherit; color: inherit; background: none; border: none; }
   .listing-img,
   .strip-card,
   .strip-img,
-  .map-pin,
+  .map-pin.mapboxgl-marker,
   .send-btn,
   .modal-close,
   .input-shell,

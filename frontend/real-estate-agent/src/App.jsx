@@ -6,7 +6,7 @@ import {
   newSession, deriveTitle,
 } from "./lib/storage.js";
 import { Icons } from "./components/Icons.jsx";
-import { ListingMap } from "./components/ListingMap.jsx";
+import { MapPanel } from "./components/MapPanel.jsx";
 import { MortgageModal } from "./components/MortgageModal.jsx";
 import { AssistantTurn } from "./components/AssistantTurn.jsx";
 import { StripCard } from "./components/StripCard.jsx";
@@ -37,7 +37,12 @@ function ThinkingBubble() {
 const prefersReducedMotion = () =>
   window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
+const NONE = []; // one shared empty list, so effects don't see a new one each render
+
 // ─── Sessions bootstrap ──────────────────────────────────────────────────────
+function storedActive(session) {
+  return session?.properties?.find(p => p.id === session.activePropertyId) || null;
+}
 function bootstrapSessions() {
   const stored = loadSessions();
   if (stored.length > 0) return stored;
@@ -53,11 +58,14 @@ export default function HomeAgent() {
   const [sessions, setSessions] = useState(bootstrapSessions);
   const [currentSessionId, setCurrentSessionId] = useState(() => bootstrapCurrentId(sessions));
 
-  // Live state for the active chat (loaded from session, written back on change)
-  const [messages, setMessages]                 = useState([]);
-  const [properties, setProperties]             = useState([]);
-  const [activeProperty, setActiveProperty]     = useState(null);
-  const [serverSessionId, setServerSessionId]   = useState(null);
+  // The open chat is read straight from its session record. Only the focused
+  // listing is separate state, because it can come from an earlier answer and
+  // so not be in `properties`.
+  const currentSession  = sessions.find(s => s.id === currentSessionId);
+  const messages        = currentSession?.messages || NONE;
+  const properties      = currentSession?.properties || NONE;
+  const serverSessionId = currentSession?.serverSessionId || null;
+  const [activeProperty, setActiveListing]      = useState(() => storedActive(currentSession));
 
   const [input, setInput]                       = useState('');
   const [loading, setLoading]                   = useState(false);
@@ -68,40 +76,30 @@ export default function HomeAgent() {
   const messagesEndRef = useRef(null);
   const textareaRef    = useRef(null);
   const genRef         = useRef(0);
-  const lastLoadedRef  = useRef(null);
 
-  // Load session into live state when the current id changes
-  useEffect(() => {
-    const s = sessions.find(s => s.id === currentSessionId);
-    if (!s) return;
-    setMessages(s.messages || []);
-    setProperties(s.properties || []);
-    setActiveProperty((s.properties || []).find(p => p.id === s.activePropertyId) || null);
-    setServerSessionId(s.serverSessionId || null);
-    lastLoadedRef.current = currentSessionId;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSessionId]);
+  // ─── Current-session setters ──────────────────────────────────────────────
+  const updateCurrent = (change) => setSessions(prev =>
+    prev.map(s => s.id === currentSessionId ? { ...s, ...change(s) } : s));
 
-  // Persist live state back into the current session record
-  useEffect(() => {
-    if (!currentSessionId || lastLoadedRef.current !== currentSessionId) return;
-    setSessions(prev => {
-      if (!prev.find(s => s.id === currentSessionId)) return prev;
-      return prev.map(s => s.id === currentSessionId
-        ? {
-            ...s,
-            messages, properties,
-            activePropertyId: activeProperty?.id ?? null,
-            serverSessionId,
-            title: s.title === "New chat" && messages.length > 0
-              ? deriveTitle(messages)
-              : s.title,
-            updatedAt: messages.length > 0 ? Date.now() : s.updatedAt,
-          }
-        : s
-      );
-    });
-  }, [messages, properties, activeProperty, serverSessionId, currentSessionId]);
+  const setMessages = (update) => updateCurrent(s => {
+    const messages = update(s.messages || []);
+    return {
+      messages,
+      title: s.title === "New chat" ? deriveTitle(messages) : s.title,
+      updatedAt: Date.now(),
+    };
+  });
+  const setProperties      = (properties) => updateCurrent(() => ({ properties }));
+  const setServerSessionId = (id) => updateCurrent(() => ({ serverSessionId: id }));
+  const setActiveProperty  = (prop) => {
+    setActiveListing(prop);
+    updateCurrent(() => ({ activePropertyId: prop?.id ?? null }));
+  };
+
+  const openSession = (s) => {
+    setCurrentSessionId(s.id);
+    setActiveListing(storedActive(s));
+  };
 
   // Persist sessions + current id to localStorage whenever they change
   useEffect(() => { saveSessions(sessions); }, [sessions]);
@@ -119,17 +117,18 @@ export default function HomeAgent() {
     setLoading(false);
     const s = newSession();
     setSessions(prev => [s, ...prev]);
-    setCurrentSessionId(s.id);
+    openSession(s);
     setInput('');
     setMortgageModal(null);
   };
 
   const handleSelectChat = (id) => {
     setHistoryDrawerOpen(false);
-    if (id === currentSessionId) return;
+    const target = sessions.find(s => s.id === id);
+    if (!target || id === currentSessionId) return;
     genRef.current += 1;
     setLoading(false);
-    setCurrentSessionId(id);
+    openSession(target);
     setMortgageModal(null);
   };
 
@@ -142,10 +141,10 @@ export default function HomeAgent() {
       if (remaining.length === 0) {
         const fresh = newSession();
         setSessions([fresh]);
-        setCurrentSessionId(fresh.id);
+        openSession(fresh);
       } else {
         setSessions(remaining);
-        setCurrentSessionId(remaining[0].id);
+        openSession(remaining[0]);
       }
     } else {
       setSessions(remaining);
@@ -153,7 +152,6 @@ export default function HomeAgent() {
   };
 
   const focusProperty = (prop) => setActiveProperty(prop);
-  const openMortgage  = (prop) => { setActiveProperty(prop); setMortgageModal(prop); };
 
   // ─── Send ─────────────────────────────────────────────────────────────────
   const sendMessage = async (text) => {
@@ -429,7 +427,7 @@ export default function HomeAgent() {
         {/* Right: map + strip */}
         <main className="map-region">
           <div className="map-main">
-            <ListingMap
+            <MapPanel
               properties={properties}
               activeId={activeProperty?.id}
               onPinClick={focusProperty}

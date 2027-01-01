@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Icons } from './Icons.jsx';
-import { formatPrice } from '../lib/parse.js';
+import { formatPrice, formatSqft } from '../lib/parse.js';
 
 // Compact horizontal-strip card. Scrolls into view when activated.
 export function StripCard({ prop, active, onClick }) {
@@ -36,7 +36,9 @@ export function StripCard({ prop, active, onClick }) {
           <div className="strip-img-fallback"><Icons.Home/></div>
         )}
         {prop.score != null && (
-          <div className="strip-score"><span className="star"><Icons.Star/></span>{prop.score}</div>
+          <div className="strip-score" title="AI match score">
+            <span className="star"><Icons.Star/></span><span className="sr-only">AI match score </span>{prop.score}
+          </div>
         )}
       </div>
       <div className="strip-body">
@@ -46,7 +48,7 @@ export function StripCard({ prop, active, onClick }) {
         <div className="strip-meta">
           <span>{prop.beds} bd</span>
           <span>{prop.baths} ba</span>
-          {prop.sqft ? <span>{prop.sqft.toLocaleString()} sf</span> : null}
+          {formatSqft(prop.sqft) && <span>{formatSqft(prop.sqft)} sf</span>}
         </div>
       </div>
     </button>
