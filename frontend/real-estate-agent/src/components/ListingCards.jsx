@@ -1,6 +1,18 @@
 import { useState } from 'react';
 import { Icons } from './Icons.jsx';
-import { formatPrice, pad2 } from '../lib/parse.js';
+import { formatPrice, formatSqft, pad2 } from '../lib/parse.js';
+
+// Marks a value the model guessed, as opposed to one from the MLS. Screen
+// readers get the words in full, and before the value rather than after it.
+function Estimate({ className, children }) {
+  return (
+    <span className={className} title="Estimated by AI, not from the MLS listing">
+      <span className="sr-only">AI estimate: </span>
+      {children}
+      <span className="est-tag" aria-hidden="true">AI est.</span>
+    </span>
+  );
+}
 
 // Big inline card shown in chat alongside the assistant's response.
 export function ListingCard({ prop, index, active, onClick }) {
@@ -21,8 +33,8 @@ export function ListingCard({ prop, index, active, onClick }) {
         )}
         {typeof index === 'number' && <div className="listing-rank">{pad2(index + 1)}</div>}
         {prop.score != null && (
-          <div className="listing-score">
-            <span className="star"><Icons.Star/></span>{prop.score}
+          <div className="listing-score" title="AI match score">
+            <span className="star"><Icons.Star/></span><span className="sr-only">AI match score </span>{prop.score}
           </div>
         )}
       </div>
@@ -30,7 +42,7 @@ export function ListingCard({ prop, index, active, onClick }) {
         <div className="listing-price-row">
           <span className="listing-price">{formatPrice(prop.price)}</span>
           {prop.walkScore != null && (
-            <span className="listing-walk">walk <b>{prop.walkScore}</b></span>
+            <Estimate className="listing-walk">walk <b>{prop.walkScore}</b></Estimate>
           )}
         </div>
         <div className="listing-addr">{prop.address}</div>
@@ -38,8 +50,8 @@ export function ListingCard({ prop, index, active, onClick }) {
         <div className="listing-meta">
           <span className="meta-chip">{prop.beds} bd</span>
           <span className="meta-chip">{prop.baths} ba</span>
-          {prop.sqft ? <span className="meta-chip">{prop.sqft.toLocaleString()} sqft</span> : null}
-          {prop.commute && <span className="meta-chip">{prop.commute}</span>}
+          {formatSqft(prop.sqft) && <span className="meta-chip">{formatSqft(prop.sqft)} sqft</span>}
+          {prop.commute && <Estimate className="meta-chip">{prop.commute}</Estimate>}
         </div>
         {prop.why && <div className="listing-why">{prop.why}</div>}
       </div>
@@ -67,7 +79,7 @@ export function SideCard({ prop, active, onClick }) {
         <div className="side-card-price">{formatPrice(prop.price)}</div>
         <div className="side-card-addr">{prop.address}</div>
         <div className="side-card-meta">
-          {prop.beds}bd · {prop.baths}ba{prop.sqft ? ` · ${prop.sqft.toLocaleString()}sf` : ''}
+          {prop.beds}bd · {prop.baths}ba{formatSqft(prop.sqft) && ` · ${formatSqft(prop.sqft)}sf`}
         </div>
       </div>
     </button>

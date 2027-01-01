@@ -87,6 +87,7 @@ homeagent/
 ├── backend/
 │   ├── agent.py          # Tool definitions + agent loop (sync + streaming)
 │   ├── server.py         # FastAPI app: /chat, /chat/stream, /health
+│   ├── tests/            # pytest, with Gemini and Repliers faked
 │   ├── requirements.txt
 │   └── .env              # GEMINI_API_KEY, REPLIERS_API_KEY
 └── frontend/real-estate-agent/
@@ -96,9 +97,11 @@ homeagent/
         ├── styles.css                    # All styling (dark theme)
         ├── lib/
         │   ├── parse.js                  # parseAgentResponse, mergeListingData
-        │   └── mortgage.js               # calcMortgage
+        │   ├── mortgage.js               # calcMortgage
+        │   └── toolFormat.js             # Text for live tool-call rows
         └── components/
             ├── Icons.jsx
+            ├── MapPanel.jsx              # Lazy-loads the map; loading + failure states
             ├── ListingMap.jsx            # Mapbox map + price-pill pins
             ├── ListingCards.jsx          # ListingCard, SideCard
             ├── StripCard.jsx             # Compact card for the bottom strip
@@ -147,6 +150,15 @@ npm run dev                # http://localhost:5173
 `.env.local`:
 ```
 VITE_MAPBOX_TOKEN=pk.eyJ1...
+```
+
+### Tests
+
+Neither suite needs an API key. CI runs both, plus lint and the build.
+
+```bash
+cd backend && pip install -r requirements-dev.txt && python -m pytest
+cd frontend/real-estate-agent && npm run lint && npm test
 ```
 
 ## Usage
@@ -202,12 +214,16 @@ a post-filter on the `class` field (Repliers' `type` URL param expects
   supports more but the agent's prompt caps it for UX.
 - No persistence: sessions live in an in-memory `dict` on the backend; restart
   drops history. Easy swap to Redis or SQLite.
-- Mapbox bundle is heavy (~700KB minified). Code-splitting the map would shave
-  noticeable bytes from the initial JS payload but adds complexity.
-- Some Repliers listing fields (walk score, transit score, school ratings,
-  commute times) are estimated by the model from neighborhood knowledge,
-  consistent across requests because the agent runs at low temperature, but
-  not authoritative. Production would call a real walk-score / GreatSchools API.
+- Mapbox is most of the JavaScript (~1.7MB minified). It loads separately, after
+  the chat is usable, but the map itself still waits for it.
+- Repliers doesn't return walk scores, transit scores, commute times or nearby
+  schools, so the model estimates them from neighborhood knowledge. They are not
+  authoritative, and can differ between requests for the same home: Gemini 3+
+  runs at its default temperature. The UI marks the ones it shows "AI est.", and
+  the model is told not to give school ratings. Production would call a real
+  walk-score / GreatSchools API.
+- Square footage can come back as a range or not at all. A range counts as its
+  low end, and a search with a minimum size leaves out homes of unknown size.
 
 ## License
 
