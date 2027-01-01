@@ -54,6 +54,21 @@ function bootstrapCurrentId(sessions) {
   return sessions[0]?.id ?? null;
 }
 
+
+// Listings from finished search_listings calls, shaped like the cards expect.
+// The search returns the street alone, so add the city and state here.
+function listingsFromTools(toolEvents) {
+  return toolEvents
+    .filter(e => e.name === 'search_listings' && e.result && Array.isArray(e.result.listings))
+    .flatMap(e => e.result.listings)
+    .filter(l => l && l.price)
+    .map(l => ({
+      ...l,
+      address: [l.address, l.city, l.state].filter(Boolean).join(', '),
+      neighborhood: l.neighborhood || l.city,
+    }));
+}
+
 export default function HomeAgent() {
   const [sessions, setSessions] = useState(bootstrapSessions);
   const [currentSessionId, setCurrentSessionId] = useState(() => bootstrapCurrentId(sessions));
@@ -73,6 +88,7 @@ export default function HomeAgent() {
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [mobileView, setMobileView]             = useState('chat'); // 'chat' | 'map'
 
+  const pickedIdRef    = useRef(null); // listing the user clicked during the current turn
   const messagesEndRef = useRef(null);
   const textareaRef    = useRef(null);
   const genRef         = useRef(0);
@@ -161,6 +177,7 @@ export default function HomeAgent() {
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
     const myGen = ++genRef.current;
+    pickedIdRef.current = null;
     setMessages(prev => [...prev, { role: 'user', content }]);
     setLoading(true);
 
@@ -186,6 +203,13 @@ export default function HomeAgent() {
       });
     };
 
+    // New results select the first listing, unless the user already picked one
+    // during this turn and it is still in the list.
+    const selectFrom = (listings) => {
+      const picked = listings.find(l => String(l.id) === String(pickedIdRef.current));
+      setActiveProperty(picked || listings[0]);
+    };
+
     try {
       await streamMessage(content, (event) => {
         if (!isAlive()) return;
@@ -201,7 +225,15 @@ export default function HomeAgent() {
             }
           }
           ensureMessage();
-          patchLast({ toolEvents: [...toolEvents] });
+          // Show the listing cards as soon as the search returns. The model's
+          // written summary and its scores fill in when they arrive, which
+          // can take a while; until then the raw listings beat an empty screen.
+          const early = listingsFromTools(toolEvents);
+          patchLast({ toolEvents: [...toolEvents], toolListings: early });
+          if (event.name === 'search_listings' && early.length > 0) {
+            setProperties(early);
+            selectFrom(early);
+          }
         } else if (event.type === "text") {
           streamingText += event.chunk;
           ensureMessage();
@@ -210,10 +242,7 @@ export default function HomeAgent() {
           setLoading(false);
           if (event.session_id && isAlive()) setServerSessionId(event.session_id);
 
-          const toolListings = toolEvents
-            .filter(e => e.name === 'search_listings' && e.result && Array.isArray(e.result.listings))
-            .flatMap(e => e.result.listings)
-            .filter(l => l && l.price);
+          const toolListings = listingsFromTools(toolEvents);
 
           if (!messageStarted) {
             if (isAlive()) {
@@ -229,7 +258,7 @@ export default function HomeAgent() {
           const finalListings = mergeListingData(parsedListings, toolListings);
           if (finalListings.length > 0 && isAlive()) {
             setProperties(finalListings);
-            setActiveProperty(finalListings[0]);
+            selectFrom(finalListings);
           }
         } else if (event.type === "error") {
           // The server sends a short, safe sentence (never the raw error).
@@ -260,6 +289,11 @@ export default function HomeAgent() {
         return [...prev, { role: 'assistant', content: fail }];
       });
     }
+  };
+
+  const pickProperty = (prop) => {
+    pickedIdRef.current = prop.id;
+    focusProperty(prop);
   };
 
   const handleKey = (e) => {
@@ -378,7 +412,7 @@ export default function HomeAgent() {
                     key={i}
                     msg={msg}
                     activeId={activeProperty?.id}
-                    onPropertyClick={focusProperty}
+                    onPropertyClick={pickProperty}
                     onFollowup={sendMessage}
                   />
                 )
@@ -430,7 +464,7 @@ export default function HomeAgent() {
             <MapPanel
               properties={properties}
               activeId={activeProperty?.id}
-              onPinClick={focusProperty}
+              onPinClick={pickProperty}
             />
           </div>
           <div className={`strip ${properties.length === 0 ? 'empty' : ''}`}>
@@ -440,7 +474,7 @@ export default function HomeAgent() {
                   key={p.id || i}
                   prop={p}
                   active={activeProperty?.id === p.id}
-                  onClick={focusProperty}
+                  onClick={pickProperty}
                 />
               ))
             ) : (
