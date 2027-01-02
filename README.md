@@ -191,8 +191,12 @@ The frontend dispatches each event:
 - `tool_end` → flip the matching entry to `done` with the result.
 - `text` → append to the streaming message body.
 - `done` → finalize. Listings parsed from the model's `<<<LISTINGS:…>>>` block
-  are merged with the raw tool results (the model sometimes drops fields like
-  `lat`/`lng`/`image`, so we backfill them from the tool's payload).
+  add a score, a reason and a few estimates to the raw tool results, matched by
+  id. Prices, addresses and photos always come from the search, never the model.
+
+If Gemini is briefly overloaded, the server retries each call up to twice before
+it reports an error. Retries count toward the call limits, and nothing is retried
+once part of that call's answer has been streamed.
 
 ## Data sources
 

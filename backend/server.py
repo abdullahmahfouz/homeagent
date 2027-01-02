@@ -12,10 +12,13 @@ per session, size limited, and gated behind a daily/monthly spend ceiling.
 import json
 import logging
 import os
+import random
 import sys
+import time
 import uuid
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -121,8 +124,25 @@ if not api_key:
     sys.exit(1)
 
 
+# Waits before the 1st and 2nd retry. Gemini's "overloaded" errors usually clear
+# within seconds, and a visitor is watching, so keep the total short.
+RETRY_DELAYS_SECONDS = (1.0, 3.0)
+
+
+def _is_brief_failure(exc: Exception) -> bool:
+    """Worth asking again: Gemini was overloaded or the connection dropped.
+
+    Not 429, because retrying a used-up quota only uses more of it, and not
+    other 4xx errors or timeouts, which would fail or stall the same way again."""
+    if isinstance(exc, genai_errors.APIError):
+        return exc.code in (500, 502, 503, 504)
+    return isinstance(exc, httpx.TransportError) and not isinstance(exc, httpx.TimeoutException)
+
+
 class _MeteredModels:
-    """Counts every real Gemini call against the account-wide budget.
+    """Counts every real Gemini call against the account-wide budget, and
+    retries the ones that fail briefly. Each retry is a real call, so it is
+    counted too, and there is no retry once the budget is spent.
 
     The agent loop calls the model once per tool round-trip, so a single chat
     turn is 2–3 calls. Metering here — rather than per HTTP request — is what
@@ -132,13 +152,33 @@ class _MeteredModels:
     def __init__(self, models):
         self._models = models
 
+    def _with_retries(self, attempt):
+        for delay in (*RETRY_DELAYS_SECONDS, None):
+            guards.budget.record_call()
+            try:
+                return attempt()
+            except Exception as exc:
+                if delay is None or not _is_brief_failure(exc) or not guards.budget.check(reserve=1)[0]:
+                    raise
+                log.warning("gemini call failed (%s), retrying in about %.0fs",
+                            getattr(exc, "code", type(exc).__name__), delay)
+            time.sleep(delay * random.uniform(0.8, 1.2))
+
     def generate_content(self, *args, **kwargs):
-        guards.budget.record_call()
-        return self._models.generate_content(*args, **kwargs)
+        return self._with_retries(lambda: self._models.generate_content(*args, **kwargs))
 
     def generate_content_stream(self, *args, **kwargs):
-        guards.budget.record_call()
-        return self._models.generate_content_stream(*args, **kwargs)
+        # The request is only sent when the first chunk is asked for, so that is
+        # the part to retry. Once a chunk has arrived the visitor may have seen
+        # it, and starting over would show the same text twice.
+        def first_chunk():
+            stream = iter(self._models.generate_content_stream(*args, **kwargs))
+            return next(stream, None), stream
+
+        chunk, stream = self._with_retries(first_chunk)
+        if chunk is not None:
+            yield chunk
+            yield from stream
 
     def __getattr__(self, name):
         return getattr(self._models, name)

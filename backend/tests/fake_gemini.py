@@ -32,6 +32,8 @@ class FakeGemini:
     def generate_content_stream(self, *, model, contents, config):
         # One Part per chunk, the way a stream arrives.
         for part in self._next_turn(contents):
+            if isinstance(part, Exception):
+                raise part  # the connection broke partway through the answer
             yield self._response([part])
 
     def generate_content(self, *, model, contents, config):
