@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
@@ -66,6 +67,65 @@ def test_stream_error_is_a_safe_event_without_upstream_text(http, gemini):
     assert event["code"] == "model_busy"
     assert "test-gemini-key" not in event["message"]
     assert server.SESSIONS == {}
+
+
+# ─── retries ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def waits(monkeypatch):
+    """Record the waits between retries instead of sleeping through them."""
+    slept = []
+    monkeypatch.setattr(server.time, "sleep", slept.append)
+    return slept
+
+
+def overloaded(code=503):
+    return genai_errors.APIError(code, {"error": {"message": "overloaded"}})
+
+
+def test_brief_gemini_failures_are_retried_and_counted(http, gemini, repliers, waits):
+    repliers(raw_listing())
+    gemini(overloaded(), [call("search_listings", {})],
+           httpx.ConnectError("reset"), [text("Found one.")])
+    got = events(post(http))
+    assert [e["type"] for e in got] == ["tool_start", "tool_end", "text", "done"]
+    assert guards.budget.day_calls == 4
+    assert len(waits) == 2
+
+
+def test_gives_up_after_two_retries(http, gemini, waits):
+    fake = gemini(*[overloaded()] * 4)
+    [event] = events(post(http))
+    assert event["code"] == "model_unavailable"
+    assert len(fake.requests) == guards.budget.day_calls == 3
+    assert waits[0] < waits[1] < 4
+
+
+def test_non_streaming_endpoint_retries_too(http, gemini, waits):
+    gemini(overloaded(), [text("Hello.")])
+    assert post(http, path="/chat").json()["response"] == "Hello."
+
+
+@pytest.mark.parametrize("error", [overloaded(429), overloaded(400), httpx.ReadTimeout("slow")])
+def test_failures_that_would_repeat_are_not_retried(http, gemini, waits, error):
+    fake = gemini(error, [text("never")])
+    assert events(post(http))[-1]["type"] == "error"
+    assert len(fake.requests) == 1
+    assert waits == []
+
+
+def test_no_retry_once_the_budget_is_spent(http, gemini, waits, monkeypatch):
+    monkeypatch.setattr(guards, "MAX_GEMINI_CALLS_PER_DAY", 2)
+    fake = gemini(*[overloaded()] * 3)
+    assert events(post(http))[-1]["code"] == "model_unavailable"
+    assert len(fake.requests) == 2
+
+
+def test_a_failure_after_text_was_shown_is_not_retried(http, gemini, waits):
+    fake = gemini([text("Found"), overloaded()], [text("never")])
+    got = events(post(http))
+    assert [e["type"] for e in got] == ["text", "error"]
+    assert len(fake.requests) == 1
 
 
 # ─── rate limits ──────────────────────────────────────────────────────────────

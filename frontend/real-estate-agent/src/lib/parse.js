@@ -68,20 +68,26 @@ export function parseAgentResponse(text) {
   return { clean, listings, followups, mortgage };
 }
 
-// Merge raw tool-result data (image, sqft, lat, lng) onto agent-emitted listings.
+// What the model adds to a listing. Everything else comes from the search.
+const MODEL_FIELDS = ['score', 'why', 'walkScore', 'transitScore', 'commute', 'schools'];
+
+// Combine the model's picks with the search results they refer to, by id.
+// The search is the source of truth for facts such as price and address. Homes
+// the model left out stay on screen, after the ones it ranked.
 export function mergeListingData(parsed, tool) {
-  if (!parsed || !parsed.length) return tool || [];
-  if (!tool || !tool.length) return parsed;
-  const byId = Object.fromEntries(tool.map(t => [String(t.id), t]));
-  return parsed.map(l => {
-    const t = byId[String(l.id)];
-    if (!t) return l;
-    return {
-      ...l,
-      image: l.image || t.image,
-      sqft:  l.sqft  || t.sqft,
-      lat:   l.lat ?? t.lat,
-      lng:   l.lng ?? t.lng,
-    };
-  });
+  const byId = new Map((tool || []).map(t => [String(t.id), t]));
+  const merged = [];
+  for (const l of Array.isArray(parsed) ? parsed : []) {
+    const t = byId.get(String(l?.id));
+    if (t) {
+      byId.delete(String(l.id));
+      const added = MODEL_FIELDS.filter(k => l[k] != null).map(k => [k, l[k]]);
+      merged.push({ ...t, ...Object.fromEntries(added) });
+    } else if (l?.price && !merged.some(m => String(m.id) === String(l.id))) {
+      // Chats saved before the model stopped repeating the facts hold complete
+      // listings. Without a price there is nothing to draw a card from.
+      merged.push(l);
+    }
+  }
+  return [...merged, ...byId.values()];
 }

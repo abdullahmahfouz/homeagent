@@ -336,7 +336,11 @@ no trailing commas).
    <<<LISTINGS:...>>> block containing EVERY listing the tool returned (do not
    drop any). Never describe properties in prose without also emitting the
    block. The UI hides them otherwise.
-<<<LISTINGS:[{"id":"<mls>","address":"<street>, <city>, <state>","neighborhood":"<neighborhood or city>","price":<int USD>,"beds":<int>,"baths":<int>,"sqft":<int, or null if search_listings returned null>,"walkScore":<0-100 or null>,"transitScore":<0-100 or null>,"commute":"<e.g. 25 min to downtown, or null>","schools":"<name of a nearby public school, or null>","image":"<the exact image URL returned by search_listings, or null>","why":"<one short sentence on why this is a strong pick>","score":<0-100>}]>>>
+<<<LISTINGS:[{"id":"<id from search_listings>","score":<0-100>,"why":"<one short sentence on why this is a strong pick>","walkScore":<0-100 or null>,"transitScore":<0-100 or null>,"commute":"<e.g. 25 min to downtown, or null>","schools":"<name of a nearby public school, or null>"}]>>>
+   Use ONLY these fields, and copy each id exactly. The UI already has the
+   address, price, beds, baths, sqft and image from search_listings, so
+   repeating them only makes the user wait. Do not emit this block in a turn
+   where you did not call search_listings.
 
 2. ALWAYS emit (even when no listings):
 <<<FOLLOWUPS:["short user-voice question 1","question 2","question 3"]>>>

@@ -37,6 +37,10 @@ function ThinkingBubble() {
 const prefersReducedMotion = () =>
   window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
+// Chip on a failed turn. It resends the question above it; the words themselves
+// would mean nothing to the model, since a failed turn isn't kept in its history.
+const TRY_AGAIN = "Try again";
+
 const NONE = []; // one shared empty list, so effects don't see a new one each render
 
 // ─── Sessions bootstrap ──────────────────────────────────────────────────────
@@ -279,8 +283,8 @@ export default function HomeAgent() {
         ? "I couldn't reach the local agent. Make sure the API is running on port 8000."
         : "I couldn't reach HomeAgent's server. It may be restarting, so please try again in a minute.";
       const fail = err?.userFacing
-        ? `${err.message}\n<<<FOLLOWUPS:["Try again","What can HomeAgent do?"]>>>`
-        : `${unreachable}\n<<<FOLLOWUPS:["Try again","What can HomeAgent do?"]>>>`;
+        ? `${err.message}\n<<<FOLLOWUPS:["${TRY_AGAIN}","What can HomeAgent do?"]>>>`
+        : `${unreachable}\n<<<FOLLOWUPS:["${TRY_AGAIN}","What can HomeAgent do?"]>>>`;
       setMessages(prev => {
         const last = prev[prev.length - 1];
         if (last && last.role === 'assistant' && last.streaming) {
@@ -413,7 +417,7 @@ export default function HomeAgent() {
                     msg={msg}
                     activeId={activeProperty?.id}
                     onPropertyClick={pickProperty}
-                    onFollowup={sendMessage}
+                    onFollowup={(text) => sendMessage(text === TRY_AGAIN ? messages[i - 1]?.content : text)}
                   />
                 )
               ))}
